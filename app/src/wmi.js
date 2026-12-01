@@ -1,4 +1,5 @@
-import { runProcess } from './util.js';
+import { runProcess, readJson, writeJson } from './util.js';
+import { STATE_FILE } from './paths.js';
 
 const PS = 'powershell.exe';
 const PS_ARGS = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command'];
@@ -26,6 +27,8 @@ export async function isAcOnline() {
   return null;
 }
 
+// WMI read requires admin. When the caller isn't elevated the read fails; fall
+// back to the last known mode persisted by a successful read/set.
 export async function getPowerMode() {
   const script = [
     '$o = Get-WmiObject -Namespace root\\wmi -Class LENOVO_GAMEZONE_DATA -ErrorAction Stop;',
@@ -35,7 +38,23 @@ export async function getPowerMode() {
   const r = await ps(script);
   const v = (r.out || '').trim();
   const n = Number.parseInt(v, 10);
-  return Number.isFinite(n) ? n : null;
+  if (Number.isFinite(n)) {
+    cachePowerMode(n);
+    return n;
+  }
+  const cached = readJson(STATE_FILE, {}).powerMode;
+  return Number.isFinite(cached) ? cached : null;
+}
+
+function cachePowerMode(mode) {
+  try {
+    const state = readJson(STATE_FILE, {});
+    if (state.powerMode === mode) return;
+    state.powerMode = mode;
+    writeJson(STATE_FILE, state);
+  } catch {
+    /* state file is best-effort */
+  }
 }
 
 export async function setPowerMode(mode) {
@@ -56,5 +75,6 @@ export async function setPowerMode(mode) {
     const firstLine = (err || out).split(/\r?\n/).filter(Boolean)[0] || '未知错误';
     return { ok: false, detail: firstLine.slice(0, 300) };
   }
+  cachePowerMode(value);
   return { ok: true, detail: `${name}(${value})` };
 }
