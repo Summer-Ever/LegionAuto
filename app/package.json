@@ -1,0 +1,10 @@
+{
+  "name": "legion-auto",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Standalone automation for Lenovo Legion (replacement for LLT automation)",
+  "bin": {
+    "legion-auto": "cli.js"
+  }
+}
