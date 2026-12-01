@@ -78,8 +78,23 @@ const IOT_TASK = {
       </LogonTrigger>`,
 };
 
-export const TASKS = fs.existsSync(IOT_EXE) ? [...BASE_TASKS, IOT_TASK] : BASE_TASKS;
-const ALL_TASK_NAMES = [...BASE_TASKS.map((t) => t.name), IOT_TASK.name];
+// On-demand only (no triggers): lets shortcuts open the panel elevated without UAC.
+const PANEL_TASK = {
+  name: 'LegionAuto_Panel',
+  desc: '打开 LegionAuto 控制面板（按需，最高权限）',
+  kind: 'exe',
+  exe: TRAY_EXE,
+  args: '/panel',
+  onDemand: true,
+  trigger: '',
+};
+
+export const TASKS = [
+  ...BASE_TASKS,
+  PANEL_TASK,
+  ...(fs.existsSync(IOT_EXE) ? [IOT_TASK] : []),
+];
+const ALL_TASK_NAMES = [...BASE_TASKS.map((t) => t.name), PANEL_TASK.name, IOT_TASK.name];
 
 function esc(s) {
   return String(s)
@@ -93,7 +108,8 @@ function buildXml(task, userId) {
   const triggerXml = task.trigger.replaceAll('__USER__', esc(userId));
   const actionXml = task.kind === 'exe'
     ? `<Exec>
-      <Command>${esc(task.exe)}</Command>
+      <Command>${esc(task.exe)}</Command>${task.args ? `
+      <Arguments>${esc(task.args)}</Arguments>` : ''}
       <WorkingDirectory>${esc(APP_DIR)}</WorkingDirectory>
     </Exec>`
     : `<Exec>

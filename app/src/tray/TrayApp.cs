@@ -16,6 +16,11 @@ namespace LegionAuto
         {
             if (args.Length > 0 && args[0] == "/panel")
             {
+                if (!IsElevated())
+                {
+                    LaunchPanelTask();
+                    return;
+                }
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
                 Application.Run(new PanelForm());
@@ -28,6 +33,39 @@ namespace LegionAuto
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
                 Application.Run(new TrayContext());
+            }
+        }
+
+        private static bool IsElevated()
+        {
+            try
+            {
+                using (var identity = System.Security.Principal.WindowsIdentity.GetCurrent())
+                {
+                    var principal = new System.Security.Principal.WindowsPrincipal(identity);
+                    return principal.IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator);
+                }
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static void LaunchPanelTask()
+        {
+            try
+            {
+                var psi = new ProcessStartInfo("schtasks.exe", "/Run /TN LegionAuto_Panel");
+                psi.UseShellExecute = false;
+                psi.CreateNoWindow = true;
+                psi.WindowStyle = ProcessWindowStyle.Hidden;
+                psi.RedirectStandardOutput = true;
+                psi.RedirectStandardError = true;
+                using (Process p = Process.Start(psi)) { p.WaitForExit(8000); }
+            }
+            catch
+            {
             }
         }
     }

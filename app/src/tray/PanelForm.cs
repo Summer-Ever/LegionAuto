@@ -36,7 +36,7 @@ namespace LegionAuto
 
             var header = new Panel();
             header.Dock = DockStyle.Top;
-            header.Height = 112;
+            header.Height = 122;
             header.BackColor = Color.White;
             header.Paint += delegate(object s, PaintEventArgs e)
             {
@@ -46,17 +46,17 @@ namespace LegionAuto
 
             var stats = new TableLayoutPanel();
             stats.Dock = DockStyle.Top;
-            stats.Height = 48;
+            stats.Height = 52;
             stats.ColumnCount = 4;
             stats.RowCount = 1;
-            stats.Padding = new Padding(18, 0, 12, 8);
+            stats.Padding = new Padding(18, 4, 12, 10);
             stats.BackColor = Color.White;
             for (int i = 0; i < 4; i++) stats.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25f));
             header.Controls.Add(stats);
 
             var titlePanel = new Panel();
             titlePanel.Dock = DockStyle.Top;
-            titlePanel.Height = 64;
+            titlePanel.Height = 70;
             titlePanel.BackColor = Color.White;
             header.Controls.Add(titlePanel);
 

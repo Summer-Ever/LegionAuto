@@ -106,9 +106,9 @@ namespace LegionAutoSetup
                 string setup = Path.Combine(dir, "Setup.exe");
                 string sm = StartMenuDir;
                 Directory.CreateDirectory(sm);
-                CreateShortcut(Path.Combine(sm, "LegionAuto 控制面板.lnk"), tray, "", Path.Combine(dir, "app"), "LegionAuto 托盘控制面板");
+                CreateShortcut(Path.Combine(sm, "LegionAuto 控制面板.lnk"), tray, "/panel", Path.Combine(dir, "app"), "LegionAuto 控制面板");
                 CreateShortcut(Path.Combine(sm, "卸载 LegionAuto.lnk"), setup, "/uninstall", dir, "卸载 LegionAuto");
-                CreateShortcut(DesktopLnk, tray, "", Path.Combine(dir, "app"), "LegionAuto 托盘控制面板");
+                CreateShortcut(DesktopLnk, tray, "/panel", Path.Combine(dir, "app"), "LegionAuto 控制面板");
                 WriteRegistry();
                 SilentLog("shortcuts+registry done");
 
@@ -430,9 +430,9 @@ namespace LegionAutoSetup
                     string setup = Path.Combine(dir, "Setup.exe");
                     string sm = Program.StartMenuDir;
                     Directory.CreateDirectory(sm);
-                    Program.CreateShortcut(Path.Combine(sm, "LegionAuto 控制面板.lnk"), tray, "", Path.Combine(dir, "app"), "LegionAuto 托盘控制面板");
+                    Program.CreateShortcut(Path.Combine(sm, "LegionAuto 控制面板.lnk"), tray, "/panel", Path.Combine(dir, "app"), "LegionAuto 控制面板");
                     Program.CreateShortcut(Path.Combine(sm, "卸载 LegionAuto.lnk"), setup, "/uninstall", dir, "卸载 LegionAuto");
-                    Program.CreateShortcut(Program.DesktopLnk, tray, "", Path.Combine(dir, "app"), "LegionAuto 托盘控制面板");
+                    Program.CreateShortcut(Program.DesktopLnk, tray, "/panel", Path.Combine(dir, "app"), "LegionAuto 控制面板");
                     Program.WriteRegistry();
 
                     if (!_autostartTray.Checked)
