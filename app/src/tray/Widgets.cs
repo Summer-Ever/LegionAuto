@@ -540,15 +540,15 @@ namespace LegionAuto
 
         private int _selected;
         private int _hover = -1;
-        private static readonly string[] Tabs = { "历史", "规则", "日志" };
-        private readonly Rectangle[] _rects = new Rectangle[3];
+        private static readonly string[] Tabs = { "历史", "规则", "日志", "设置" };
+        private readonly Rectangle[] _rects = new Rectangle[4];
 
         public int SelectedIndex
         {
             get { return _selected; }
             set
             {
-                int v = Math.Max(0, Math.Min(2, value));
+                int v = Math.Max(0, Math.Min(3, value));
                 if (v != _selected)
                 {
                     _selected = v;
@@ -561,10 +561,10 @@ namespace LegionAuto
         {
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            int w = Width / 3;
-            for (int i = 0; i < 3; i++)
+            int w = Width / 4;
+            for (int i = 0; i < 4; i++)
             {
-                _rects[i] = new Rectangle(i * w, 0, i == 2 ? Width - 2 * w : w, Height);
+                _rects[i] = new Rectangle(i * w, 0, i == 3 ? Width - 3 * w : w, Height);
                 var rect = _rects[i];
                 rect.Inflate(-Theme.S(3), -Theme.S(3));
                 bool selected = i == _selected;
@@ -579,7 +579,7 @@ namespace LegionAuto
         protected override void OnMouseMove(MouseEventArgs e)
         {
             int hover = -1;
-            for (int i = 0; i < 3; i++)
+            for (int i = 0; i < 4; i++)
             {
                 if (_rects[i].Contains(e.Location)) { hover = i; break; }
             }
@@ -605,7 +605,7 @@ namespace LegionAuto
 
         protected override void OnMouseDown(MouseEventArgs e)
         {
-            for (int i = 0; i < 3; i++)
+            for (int i = 0; i < 4; i++)
             {
                 if (_rects[i].Contains(e.Location))
                 {

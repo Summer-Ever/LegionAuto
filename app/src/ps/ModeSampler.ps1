@@ -37,6 +37,7 @@ $LogFile = Join-Path $LogDir 'mode-sampler.log'
 $ModeMapFile = Join-Path $DataDir 'mode-map.json'
 $LastSwitchFile = Join-Path $DataDir 'last-switch.json'
 $MutexName = 'Local\LegionAuto_ModeSampler'
+$SettingsFile = Join-Path $DataDir 'settings.json'
 
 $DefaultModeNames = @{ 1 = '安静模式'; 2 = '均衡模式'; 3 = '野兽模式'; 4 = '自定义/超能' }
 $PowerRaw = @{ quiet = 1; balanced = 2; performance = 3; }
@@ -54,6 +55,38 @@ function Write-Log {
             Move-Item -LiteralPath $LogFile -Destination ($LogFile + '.1') -Force
         }
         Add-Content -LiteralPath $LogFile -Value ((Get-Date).ToString('yyyy-MM-dd HH:mm:ss') + ' ' + $Message) -Encoding UTF8
+    }
+    catch { }
+}
+
+# 按设置的保留天数清理旧 CSV；0 表示永久保留
+function Get-RetentionDays {
+    try {
+        if (Test-Path -LiteralPath $SettingsFile) {
+            $raw = Get-Content -LiteralPath $SettingsFile -Raw -Encoding UTF8
+            if ($raw) {
+                $cfg = $raw | ConvertFrom-Json
+                return [int]$cfg.retentionDays
+            }
+        }
+    }
+    catch { }
+    return 180
+}
+
+function Remove-OldHistory {
+    $days = Get-RetentionDays
+    if ($days -le 0) { return }
+    try {
+        if (-not (Test-Path -LiteralPath $HistoryDir)) { return }
+        $cutoff = (Get-Date).Date.AddDays(-$days)
+        $removed = 0
+        Get-ChildItem -LiteralPath $HistoryDir -Filter 'mode-*.csv' -File | ForEach-Object {
+            if ($_.LastWriteTime -lt $cutoff) {
+                try { Remove-Item -LiteralPath $_.FullName -Force; $removed++ } catch { }
+            }
+        }
+        if ($removed -gt 0) { Write-Log ('已清理 ' + $removed + ' 个超过 ' + $days + ' 天的历史文件') }
     }
     catch { }
 }
@@ -339,10 +372,12 @@ if ($null -ne $mutex -and -not $created) {
 }
 
 Write-Log ('记录器启动（间隔 ' + $IntervalSeconds + ' 秒，目录 ' + $HistoryDir + '）')
+Remove-OldHistory
 
 $prevKey = $null
 $prevLabel = $null
 $failCount = 0
+$nextPrune = (Get-Date).AddHours(6)
 
 try {
     while ($true) {
@@ -375,8 +410,17 @@ try {
             }
         }
 
+        if ((Get-Date) -ge $nextPrune) {
+            Remove-OldHistory
+            $nextPrune = (Get-Date).AddHours(6)
+        }
+
         Start-Sleep -Seconds $IntervalSeconds
     }
+}
+catch {
+    Write-Log ('采样循环异常: ' + $_.Exception.Message)
+    exit 1
 }
 finally {
     try {

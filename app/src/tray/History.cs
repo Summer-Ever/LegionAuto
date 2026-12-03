@@ -299,5 +299,33 @@ namespace LegionAuto
             if (collected.Count > count) collected.RemoveRange(0, collected.Count - count);
             return collected;
         }
+
+        public static int Prune(int keepDays)
+        {
+            if (keepDays <= 0) return 0;
+            int removed = 0;
+            try
+            {
+                if (!Directory.Exists(AppInfo.HistoryDir)) return 0;
+                DateTime cutoff = DateTime.Today.AddDays(-keepDays);
+                foreach (string file in Directory.GetFiles(AppInfo.HistoryDir, "mode-*.csv"))
+                {
+                    string name = Path.GetFileNameWithoutExtension(file);
+                    if (name.Length != 13) continue;
+                    DateTime day;
+                    if (!DateTime.TryParseExact(name.Substring(5), "yyyyMMdd", CultureInfo.InvariantCulture,
+                            DateTimeStyles.None, out day)) continue;
+                    if (day < cutoff)
+                    {
+                        try { File.Delete(file); removed++; }
+                        catch { }
+                    }
+                }
+            }
+            catch
+            {
+            }
+            return removed;
+        }
     }
 }

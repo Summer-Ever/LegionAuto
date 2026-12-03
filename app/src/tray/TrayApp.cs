@@ -14,6 +14,24 @@ namespace LegionAuto
         {
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
+            Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+            Application.ThreadException += delegate(object sender, ThreadExceptionEventArgs e)
+            {
+                AppInfo.LogCrash(e.Exception, "UI 线程异常");
+                try
+                {
+                    MessageBox.Show("发生异常，已写入崩溃日志：\n" + AppInfo.CrashFile +
+                                    "\n\n" + AppInfo.Trim(e.Exception.Message, 200),
+                        "LegionAuto", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
+                catch
+                {
+                }
+            };
+            AppDomain.CurrentDomain.UnhandledException += delegate(object sender, UnhandledExceptionEventArgs e)
+            {
+                AppInfo.LogCrash(e.ExceptionObject as Exception, "未处理异常");
+            };
             Theme.Init();
 
             if (args.Length > 0 && args[0] == "/probe")
@@ -33,7 +51,7 @@ namespace LegionAuto
 
             if (panel)
             {
-                if (!dev && !IsElevated())
+                if (!dev && !AppInfo.IsElevated)
                 {
                     LaunchPanelTask();
                     return;
@@ -47,22 +65,6 @@ namespace LegionAuto
             {
                 if (!created) return;
                 Application.Run(new TrayContext(dev));
-            }
-        }
-
-        private static bool IsElevated()
-        {
-            try
-            {
-                using (var identity = System.Security.Principal.WindowsIdentity.GetCurrent())
-                {
-                    var principal = new System.Security.Principal.WindowsPrincipal(identity);
-                    return principal.IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator);
-                }
-            }
-            catch
-            {
-                return false;
             }
         }
 
@@ -111,6 +113,7 @@ namespace LegionAuto
             menu.Items.Add(new ToolStripSeparator());
 
             menu.Items.Add(new ToolStripMenuItem("打开控制面板", null, delegate { OpenPanel(0); }));
+            menu.Items.Add(new ToolStripMenuItem("设置…", null, delegate { OpenPanel(3); }));
 
             var triggerMenu = new ToolStripMenuItem("立即触发");
             AddTrigger(triggerMenu, "锁屏时", "session-lock");
@@ -131,6 +134,7 @@ namespace LegionAuto
             menu.Items.Add(new ToolStripSeparator());
 
             menu.Items.Add(new ToolStripMenuItem("打开日志", null, delegate { OpenPath(AppInfo.LogFile); }));
+            menu.Items.Add(new ToolStripMenuItem("打开崩溃日志", null, delegate { OpenPath(AppInfo.CrashFile); }));
             menu.Items.Add(new ToolStripMenuItem("编辑规则 (rules.json)", null, delegate { OpenPath(AppInfo.RulesFile); }));
             menu.Items.Add(new ToolStripMenuItem("打开历史目录", null, delegate { OpenFolder(AppInfo.HistoryDir); }));
             menu.Items.Add(new ToolStripMenuItem("打开程序目录", null, delegate { OpenFolder(AppInfo.AppDir); }));

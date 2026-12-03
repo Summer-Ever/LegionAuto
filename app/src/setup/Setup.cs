@@ -272,7 +272,7 @@ namespace LegionAutoSetup
                 using (RegistryKey k = Registry.LocalMachine.CreateSubKey(RegKey))
                 {
                     k.SetValue("DisplayName", "LegionAuto 自动化");
-                    k.SetValue("DisplayVersion", "1.1.0");
+                    k.SetValue("DisplayVersion", "1.2.0");
                     k.SetValue("Publisher", "LegionAuto");
                     k.SetValue("InstallLocation", InstallDir);
                     k.SetValue("DisplayIcon", Path.Combine(InstallDir, "app", "bin", "LegionAutoTray.exe"));

@@ -1,6 +1,7 @@
-param(
+﻿param(
     [string]$Out = '',
-    [string]$ProcessName = 'LegionAutoTray'
+    [string]$ProcessName = 'LegionAutoTray',
+    [int]$ProcessId = 0
 )
 
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
@@ -17,6 +18,7 @@ public class TP {
   [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
   [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc cb, IntPtr l);
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out R r);
+  [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr hdc, uint flags);
   public delegate bool EnumProc(IntPtr h, IntPtr l);
   [StructLayout(LayoutKind.Sequential)] public struct R { public int L, T, Rr, B; }
   public static IntPtr FindMain(uint target) {
@@ -35,30 +37,29 @@ public class TP {
 "@
 
 if (-not $Out) { $Out = Join-Path $PSScriptRoot 'panel.png' }
-$p = Get-Process $ProcessName -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1
-if (-not $p) {
-    $candidates = Get-Process $ProcessName -ErrorAction SilentlyContinue
-    foreach ($c in $candidates) {
-        $h = [TP]::FindMain([uint32]$c.Id)
-        if ($h -ne [IntPtr]::Zero) { $p = $c; break }
-    }
+if ($ProcessId -gt 0) {
+    $p = Get-Process -Id $ProcessId -ErrorAction SilentlyContinue
+}
+else {
+    $p = Get-Process $ProcessName -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1
 }
 if (-not $p) { 'no window'; exit 1 }
 $h = $p.MainWindowHandle
 if ($h -eq 0) { $h = [TP]::FindMain([uint32]$p.Id) }
 if ($h -eq [IntPtr]::Zero) { 'no window'; exit 1 }
+
 [TP]::ShowWindow($h, 9) | Out-Null
-[TP]::SetWindowPos($h, [IntPtr](-1), 0, 0, 0, 0, 0x0003) | Out-Null
-Start-Sleep -Milliseconds 900
+Start-Sleep -Milliseconds 800
 $r = New-Object TP+R
 [TP]::GetWindowRect($h, [ref]$r) | Out-Null
 $w = $r.Rr - $r.L
 $hh = $r.B - $r.T
 $bmp = New-Object System.Drawing.Bitmap $w, $hh
 $g = [System.Drawing.Graphics]::FromImage($bmp)
-$g.CopyFromScreen($r.L, $r.T, 0, 0, $bmp.Size)
+$hdc = $g.GetHdc()
+[TP]::PrintWindow($h, $hdc, 2) | Out-Null
+$g.ReleaseHdc($hdc)
 $bmp.Save($Out)
 $g.Dispose()
 $bmp.Dispose()
-[TP]::SetWindowPos($h, [IntPtr](-2), 0, 0, 0, 0, 0x0003) | Out-Null
 "captured $w x $hh -> $Out"

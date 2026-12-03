@@ -11,6 +11,7 @@ namespace LegionAuto
         public static object Parse(string text)
         {
             int i = 0;
+            if (!string.IsNullOrEmpty(text) && text[0] == '\uFEFF') i = 1;
             return ParseValue(text ?? "", ref i);
         }
 

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Text;
@@ -16,12 +17,15 @@ namespace LegionAuto
     {
         public static readonly string DataDir;
         public static readonly string HistoryDir;
+        public static readonly string LogsDir;
         public static readonly string LogFile;
+        public static readonly string CrashFile;
         public static readonly string RulesFile;
         public static readonly string PauseFile;
         public static readonly string ModeMapFile;
         public static readonly string LastSwitchFile;
         public static readonly string ThemeFile;
+        public static readonly string SettingsFile;
         public static readonly string NodeExe;
         public static readonly string CliPath;
         public static readonly string AppDir;
@@ -29,7 +33,26 @@ namespace LegionAuto
         public static readonly string IotExe = @"C:\Program Files (x86)\iot_driver\iot_driver.exe";
 
         public const string SamplerMutex = @"Local\LegionAuto_ModeSampler";
-        public const string Version = "1.1.0";
+        public const string Version = "1.2.0";
+
+        public static bool IsElevated
+        {
+            get
+            {
+                try
+                {
+                    using (var identity = System.Security.Principal.WindowsIdentity.GetCurrent())
+                    {
+                        var principal = new System.Security.Principal.WindowsPrincipal(identity);
+                        return principal.IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator);
+                    }
+                }
+                catch
+                {
+                    return false;
+                }
+            }
+        }
 
         static AppInfo()
         {
@@ -38,12 +61,15 @@ namespace LegionAuto
                 ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LegionAuto")
                 : Path.GetFullPath(dataOverride);
             HistoryDir = Path.Combine(DataDir, "history");
-            LogFile = Path.Combine(DataDir, "logs", "legion-auto.log");
+            LogsDir = Path.Combine(DataDir, "logs");
+            LogFile = Path.Combine(LogsDir, "legion-auto.log");
+            CrashFile = Path.Combine(LogsDir, "crash.log");
             RulesFile = Path.Combine(DataDir, "rules.json");
             PauseFile = Path.Combine(DataDir, "paused");
             ModeMapFile = Path.Combine(DataDir, "mode-map.json");
             LastSwitchFile = Path.Combine(DataDir, "last-switch.json");
             ThemeFile = Path.Combine(DataDir, "theme.json");
+            SettingsFile = Path.Combine(DataDir, "settings.json");
 
             string exeDir = Path.GetDirectoryName(Application.ExecutablePath);
             string appOverride = Environment.GetEnvironmentVariable("LEGIONAUTO_APP_DIR");
@@ -160,9 +186,28 @@ namespace LegionAuto
         {
             try
             {
-                Directory.CreateDirectory(Path.GetDirectoryName(LogFile));
+                Directory.CreateDirectory(LogsDir);
                 File.AppendAllText(LogFile,
                     "[" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "] " + message + "\r\n", Encoding.UTF8);
+            }
+            catch
+            {
+            }
+        }
+
+        public static void LogCrash(Exception ex, string context)
+        {
+            try
+            {
+                Directory.CreateDirectory(LogsDir);
+                if (File.Exists(CrashFile) && new FileInfo(CrashFile).Length > 256 * 1024)
+                {
+                    if (File.Exists(CrashFile + ".1")) File.Delete(CrashFile + ".1");
+                    File.Move(CrashFile, CrashFile + ".1");
+                }
+                File.AppendAllText(CrashFile,
+                    "[" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "] " + context + "\r\n" +
+                    (ex == null ? "(无异常信息)\r\n" : ex.ToString() + "\r\n") + "\r\n", Encoding.UTF8);
             }
             catch
             {
@@ -174,6 +219,49 @@ namespace LegionAuto
             if (s == null) return "";
             s = s.Replace("\r", " ").Replace("\n", " ").Trim();
             return s.Length <= max ? s : s.Substring(0, max - 1) + "…";
+        }
+    }
+
+    internal sealed class AppSettings
+    {
+        public int RetentionDays = 180;
+        public int LogLines = 400;
+
+        public static AppSettings Load()
+        {
+            var settings = new AppSettings();
+            try
+            {
+                if (File.Exists(AppInfo.SettingsFile))
+                {
+                    Dictionary<string, object> obj =
+                        Json.AsObject(Json.Parse(File.ReadAllText(AppInfo.SettingsFile)));
+                    settings.RetentionDays = JsonInt(obj, "retentionDays", settings.RetentionDays);
+                    settings.LogLines = JsonInt(obj, "logLines", settings.LogLines);
+                }
+            }
+            catch
+            {
+            }
+            if (settings.RetentionDays < 0) settings.RetentionDays = 0;
+            settings.LogLines = Math.Max(100, Math.Min(2000, settings.LogLines));
+            return settings;
+        }
+
+        public void Save()
+        {
+            Directory.CreateDirectory(AppInfo.DataDir);
+            string json = "{\r\n  \"retentionDays\": " + RetentionDays +
+                          ",\r\n  \"logLines\": " + LogLines + "\r\n}\r\n";
+            File.WriteAllText(AppInfo.SettingsFile, json, new UTF8Encoding(false));
+        }
+
+        private static int JsonInt(Dictionary<string, object> obj, string key, int fallback)
+        {
+            object value = Json.Get(obj, key);
+            if (value == null) return fallback;
+            try { return Convert.ToInt32(value, System.Globalization.CultureInfo.InvariantCulture); }
+            catch { return fallback; }
         }
     }
 }

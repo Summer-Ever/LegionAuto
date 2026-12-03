@@ -71,6 +71,7 @@ const BASE_TASKS = [
     desc: '开机启动 LegionAuto 托盘控制面板',
     kind: 'exe',
     exe: TRAY_EXE,
+    restart: true,
     trigger: `
       <LogonTrigger>
         <Enabled>true</Enabled>

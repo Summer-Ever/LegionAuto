@@ -19,6 +19,7 @@ namespace LegionAuto
         private readonly HistoryView _historyView;
         private readonly RulesView _rulesView;
         private readonly LogView _logView;
+        private readonly SettingsView _settingsView;
         private readonly ActionButton _calibrateBtn;
         private readonly ActionButton _openBtn;
         private readonly ActionButton _refreshBtn;
@@ -31,9 +32,15 @@ namespace LegionAuto
         private int _liveBusy;
         private int _fileBusy;
         private int _logBusy;
+        private int _settingsBusy;
         private int _tab;
         private bool _paused;
         private bool _samplerOn;
+        private bool _started;
+        private int _logLines = 400;
+        private long _logLength = -1;
+        private long _logWriteTicks = -1;
+        private string _logText;
         private Rectangle _dataLinkRect;
         private bool _hoverDataLink;
 
@@ -60,6 +67,7 @@ namespace LegionAuto
             _historyView = new HistoryView();
             _rulesView = new RulesView();
             _logView = new LogView();
+            _settingsView = new SettingsView();
             _calibrateBtn = new ActionButton("校准模式", false);
             _openBtn = new ActionButton("打开历史目录", false);
             _refreshBtn = new ActionButton("刷新", false);
@@ -73,6 +81,7 @@ namespace LegionAuto
             Controls.Add(_historyView);
             Controls.Add(_rulesView);
             Controls.Add(_logView);
+            Controls.Add(_settingsView);
             Controls.Add(_calibrateBtn);
             Controls.Add(_openBtn);
             Controls.Add(_refreshBtn);
@@ -87,6 +96,15 @@ namespace LegionAuto
             _openBtn.Clicked += delegate { OpenCurrentTarget(); };
             _refreshBtn.Clicked += delegate { RefreshAll(); };
 
+            _settingsView.TrayToggleRequested += delegate(bool enable) { ApplyTrayAutostart(enable); };
+            _settingsView.SamplerToggleRequested += delegate(bool enable) { ApplySampler(enable); };
+            _settingsView.RetentionRequested += delegate(int days) { SaveSetting(days, null); };
+            _settingsView.LogLinesRequested += delegate(int lines) { SaveSetting(null, lines); };
+            _settingsView.CleanupRequested += delegate { CleanupHistory(); };
+            _settingsView.OpenDataRequested += delegate { OpenFolder(AppInfo.DataDir); };
+            _settingsView.OpenCrashRequested += delegate { OpenFile(AppInfo.CrashFile); };
+            _settingsView.CalibrateRequested += delegate { OpenProbe(); };
+
             _liveTimer = new System.Windows.Forms.Timer();
             _liveTimer.Interval = 1200;
             _liveTimer.Tick += delegate { RefreshLive(); };
@@ -99,22 +117,21 @@ namespace LegionAuto
             _logTimer.Interval = 2000;
             _logTimer.Tick += delegate { if (_tab == 2) RefreshLog(); };
 
-            _tab = Math.Max(0, Math.Min(2, initialTab));
+            _logLines = AppSettings.Load().LogLines;
+            _tab = Math.Max(0, Math.Min(3, initialTab));
             SwitchTab(_tab);
 
             Shown += delegate
             {
                 Theme.ApplyTitleBar(this);
+                _started = true;
                 RefreshAll();
-                _liveTimer.Start();
-                _fileTimer.Start();
-                _logTimer.Start();
+                SetTimers(true);
             };
             FormClosing += delegate
             {
-                _liveTimer.Stop();
-                _fileTimer.Stop();
-                _logTimer.Stop();
+                _started = false;
+                SetTimers(false);
             };
         }
 
@@ -127,6 +144,24 @@ namespace LegionAuto
         {
             base.OnResize(e);
             LayoutChildren();
+            if (!_started) return;
+            SetTimers(WindowState != FormWindowState.Minimized);
+        }
+
+        private void SetTimers(bool run)
+        {
+            if (run)
+            {
+                _liveTimer.Start();
+                _fileTimer.Start();
+                _logTimer.Start();
+            }
+            else
+            {
+                _liveTimer.Stop();
+                _fileTimer.Stop();
+                _logTimer.Stop();
+            }
         }
 
         private void LayoutChildren()
@@ -151,7 +186,7 @@ namespace LegionAuto
 
             y += cardsH + gap;
             int barH = Theme.S(34);
-            _tabs.SetBounds(pad, y, Theme.S(252), barH);
+            _tabs.SetBounds(pad, y, Theme.S(330), barH);
             int bx = w - pad;
             for (int i = _actions.Length - 1; i >= 0; i--)
             {
@@ -170,21 +205,25 @@ namespace LegionAuto
             _historyView.Bounds = content;
             _rulesView.Bounds = content;
             _logView.Bounds = content;
+            _settingsView.Bounds = content;
             Invalidate();
         }
 
         private void SwitchTab(int index)
         {
-            _tab = Math.Max(0, Math.Min(2, index));
+            _tab = Math.Max(0, Math.Min(3, index));
             _tabs.SelectedIndex = _tab;
             _historyView.Visible = _tab == 0;
             _rulesView.Visible = _tab == 1;
             _logView.Visible = _tab == 2;
+            _settingsView.Visible = _tab == 3;
             _calibrateBtn.Visible = _tab == 0;
+            _openBtn.Visible = _tab != 3;
             _openBtn.Text = _tab == 0 ? "打开历史目录" : _tab == 1 ? "编辑 rules.json" : "打开日志文件";
             LayoutChildren();
             if (_tab == 2) RefreshLog();
             if (_tab == 1) RefreshFiles();
+            if (_tab == 3) RefreshSettings();
             Invalidate();
         }
 
@@ -193,6 +232,7 @@ namespace LegionAuto
             RefreshLive();
             RefreshFiles();
             if (_tab == 2) RefreshLog();
+            if (_tab == 3) RefreshSettings();
         }
 
         private void RefreshLive()
@@ -269,15 +309,205 @@ namespace LegionAuto
             });
         }
 
+        private void RefreshSettings()
+        {
+            if (Interlocked.Exchange(ref _settingsBusy, 1) == 1) return;
+            Background(delegate
+            {
+                try
+                {
+                    TaskState tray = TaskSvc.Query(TaskSvc.TrayTask);
+                    TaskState sampler = TaskSvc.Query(TaskSvc.SamplerTask);
+                    bool running = History.SamplerRunning();
+                    AppSettings cfg = AppSettings.Load();
+                    OnUi(delegate
+                    {
+                        _settingsView.SetState(
+                            string.IsNullOrEmpty(tray.Error), tray.Exists, tray.Enabled,
+                            string.IsNullOrEmpty(sampler.Error), sampler.Exists, sampler.Enabled,
+                            running, cfg.RetentionDays, cfg.LogLines);
+                        _logLines = cfg.LogLines;
+                    });
+                }
+                finally
+                {
+                    Interlocked.Exchange(ref _settingsBusy, 0);
+                }
+            });
+        }
+
+        private void ApplyTrayAutostart(bool enable)
+        {
+            Background(delegate
+            {
+                string error = null;
+                try
+                {
+                    TaskSvc.SetEnabled(TaskSvc.TrayTask, enable);
+                    AppInfo.LogLine(enable ? "已启用开机自启托盘" : "已停用开机自启托盘");
+                }
+                catch (Exception e)
+                {
+                    error = e.Message;
+                }
+                OnUi(delegate
+                {
+                    if (error != null)
+                    {
+                        MessageBox.Show(this, "修改开机自启失败：\n" + error + "\n\n需要以管理员身份运行控制面板。",
+                            "LegionAuto", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    }
+                    RefreshSettings();
+                });
+            });
+        }
+
+        private void ApplySampler(bool enable)
+        {
+            Background(delegate
+            {
+                string error = null;
+                try
+                {
+                    TaskSvc.SetEnabled(TaskSvc.SamplerTask, enable);
+                    if (enable)
+                    {
+                        if (!History.SamplerRunning()) TaskSvc.Run(TaskSvc.SamplerTask);
+                    }
+                    else if (History.SamplerRunning())
+                    {
+                        TaskSvc.Stop(TaskSvc.SamplerTask);
+                    }
+                    AppInfo.LogLine(enable ? "性能模式记录器已启用（控制面板）" : "性能模式记录器已停用（控制面板）");
+                }
+                catch (Exception e)
+                {
+                    error = e.Message;
+                }
+                Thread.Sleep(700);
+                OnUi(delegate
+                {
+                    if (error != null)
+                    {
+                        MessageBox.Show(this, "修改记录器设置失败：\n" + error + "\n\n需要以管理员身份运行控制面板。",
+                            "LegionAuto", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    }
+                    RefreshSettings();
+                    RefreshLive();
+                    if (_tab == 2) RefreshLog(true);
+                });
+            });
+        }
+
+        private void SaveSetting(int? retention, int? logLines)
+        {
+            try
+            {
+                AppSettings cfg = AppSettings.Load();
+                if (retention.HasValue) cfg.RetentionDays = retention.Value;
+                if (logLines.HasValue) cfg.LogLines = logLines.Value;
+                cfg.Save();
+                if (logLines.HasValue)
+                {
+                    _logLines = cfg.LogLines;
+                    RefreshLog(true);
+                }
+                RefreshSettings();
+            }
+            catch (Exception e)
+            {
+                MessageBox.Show(this, "保存设置失败：" + e.Message, "LegionAuto",
+                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        }
+
+        private void CleanupHistory()
+        {
+            AppSettings cfg = AppSettings.Load();
+            if (cfg.RetentionDays <= 0) return;
+            if (MessageBox.Show(this, "确定删除早于 " + cfg.RetentionDays + " 天的历史 CSV 吗？\n此操作不可撤销。",
+                    "清理历史数据", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
+            {
+                return;
+            }
+            Background(delegate
+            {
+                int removed = History.Prune(cfg.RetentionDays);
+                AppInfo.LogLine("清理历史数据：删除 " + removed + " 个文件（保留 " + cfg.RetentionDays + " 天）");
+                OnUi(delegate
+                {
+                    MessageBox.Show(this, removed > 0 ? "已删除 " + removed + " 个历史文件。" : "没有需要清理的历史文件。",
+                        "LegionAuto", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    RefreshFiles();
+                    RefreshSettings();
+                });
+            });
+        }
+
+        private void OfferElevatedPanel()
+        {
+            if (MessageBox.Show(this, "切换性能模式需要管理员权限。\n是否以管理员身份重新打开控制面板？",
+                    "LegionAuto", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+            {
+                return;
+            }
+            Background(delegate
+            {
+                string error = null;
+                try
+                {
+                    TaskState task = TaskSvc.Query(TaskSvc.PanelTask);
+                    if (!task.Exists) error = "计划任务 LegionAuto_Panel 未注册，请以管理员身份重新安装。";
+                    else TaskSvc.Run(TaskSvc.PanelTask);
+                }
+                catch (Exception e)
+                {
+                    error = e.Message;
+                }
+                OnUi(delegate
+                {
+                    if (error != null)
+                    {
+                        MessageBox.Show(this, "无法以管理员身份重新打开：\n" + error,
+                            "LegionAuto", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    }
+                    else
+                    {
+                        Close();
+                    }
+                });
+            });
+        }
+
         private void RefreshLog()
+        {
+            RefreshLog(false);
+        }
+
+        private void RefreshLog(bool force)
         {
             if (Interlocked.Exchange(ref _logBusy, 1) == 1) return;
             Background(delegate
             {
                 try
                 {
-                    string[] lines = ReadLogTail(400);
-                    OnUi(delegate { _logView.SetLines(lines); });
+                    var info = new FileInfo(AppInfo.LogFile);
+                    long length = info.Exists ? info.Length : -1;
+                    long ticks = info.Exists ? info.LastWriteTimeUtc.Ticks : -1;
+                    if (!force && length == _logLength && ticks == _logWriteTicks && _logText != null) return;
+
+                    string[] lines = info.Exists ? ReadLogTail(_logLines) : new string[0];
+                    string text = string.Join("\n", lines);
+                    OnUi(delegate
+                    {
+                        _logLength = length;
+                        _logWriteTicks = ticks;
+                        if (text != _logText)
+                        {
+                            _logText = text;
+                            _logView.SetLines(lines);
+                        }
+                    });
                 }
                 finally
                 {
@@ -291,7 +521,7 @@ namespace LegionAuto
             try
             {
                 if (!File.Exists(AppInfo.LogFile)) return new string[0];
-                const int window = 128 * 1024;
+                int window = Math.Min(1024 * 1024, Math.Max(128 * 1024, count * 400));
                 string text;
                 bool partial;
                 using (var fs = new FileStream(AppInfo.LogFile, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
@@ -328,6 +558,11 @@ namespace LegionAuto
 
         private void RequestMode(int raw)
         {
+            if (!AppInfo.IsElevated)
+            {
+                OfferElevatedPanel();
+                return;
+            }
             Background(delegate
             {
                 bool ok = Gz.SetSmartFan(raw);
@@ -518,7 +753,10 @@ namespace LegionAuto
             ThreadPool.QueueUserWorkItem(delegate
             {
                 try { work(); }
-                catch { }
+                catch (Exception e)
+                {
+                    AppInfo.LogCrash(e, "面板后台任务异常");
+                }
             });
         }
 
