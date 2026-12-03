@@ -272,7 +272,7 @@ namespace LegionAutoSetup
                 using (RegistryKey k = Registry.LocalMachine.CreateSubKey(RegKey))
                 {
                     k.SetValue("DisplayName", "LegionAuto 自动化");
-                    k.SetValue("DisplayVersion", "1.0.0");
+                    k.SetValue("DisplayVersion", "1.1.0");
                     k.SetValue("Publisher", "LegionAuto");
                     k.SetValue("InstallLocation", InstallDir);
                     k.SetValue("DisplayIcon", Path.Combine(InstallDir, "app", "bin", "LegionAutoTray.exe"));
@@ -347,7 +347,7 @@ namespace LegionAutoSetup
             Controls.Add(_title);
 
             _status = new Label();
-            _status.Text = "锁屏进入安静模式，解锁进入野兽模式；由计划任务触发，托盘显示状态。";
+            _status.Text = "锁屏进入安静模式，解锁进入野兽模式；由计划任务触发，托盘显示状态，并记录性能模式使用历史。";
             _status.SetBounds(18, 44, 424, 44);
             Controls.Add(_status);
 
@@ -474,7 +474,7 @@ namespace LegionAutoSetup
                         }
                         else
                         {
-                            MessageBox.Show("安装完成！\n\n托盘图标已启动，右键查看状态与菜单。\n规则文件：" + Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LegionAuto", "rules.json"),
+                            MessageBox.Show("安装完成！\n\n托盘图标已启动，右键查看状态与菜单。\n规则文件：" + Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LegionAuto", "rules.json") + "\n性能模式历史：" + Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LegionAuto", "history"),
                                 "LegionAuto", MessageBoxButtons.OK, MessageBoxIcon.Information);
                         }
                     }));

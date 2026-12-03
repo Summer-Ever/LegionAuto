@@ -1,22 +1,39 @@
+param(
+    [string]$Root = $PSScriptRoot,
+    [string]$NodeExe = ''
+)
+
 $ErrorActionPreference = 'Stop'
-$root = 'D:\LegionAuto'
+$root = (Resolve-Path $Root).Path
 $app = Join-Path $root 'app'
 $dist = Join-Path $root 'dist'
 $stage = Join-Path $root 'build\payload'
-$csc = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-$node = 'D:\nodejs\node.exe'
+$csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+
+if (-not $NodeExe) {
+    $cmd = Get-Command node -ErrorAction SilentlyContinue
+    if ($cmd) { $NodeExe = $cmd.Source }
+    elseif (Test-Path 'D:\nodejs\node.exe') { $NodeExe = 'D:\nodejs\node.exe' }
+}
+if (-not (Test-Path $NodeExe)) { throw "找不到 node.exe，请用 -NodeExe 指定路径" }
+if (-not (Test-Path $csc)) { throw "找不到 csc.exe: $csc" }
+
+$traySources = @(Get-ChildItem (Join-Path $app 'src\tray') -Filter *.cs | ForEach-Object { $_.FullName })
 
 Write-Host '[1/5] compiling tray'
 $trayOut = Join-Path $root 'build\appbin'
 if (!(Test-Path $trayOut)) { New-Item -ItemType Directory -Path $trayOut | Out-Null }
-& $csc -nologo -target:winexe -out:"$trayOut\LegionAutoTray.exe" -win32manifest:"$app\src\tray\tray.manifest" -win32icon:"$app\assets\app.ico" -r:System.Windows.Forms.dll -r:System.Drawing.dll "$app\src\tray\TrayApp.cs" "$app\src\tray\PanelForm.cs"
+& $csc -nologo -target:winexe -out:"$trayOut\LegionAutoTray.exe" `
+    -win32manifest:"$app\src\tray\tray.manifest" -win32icon:"$app\assets\app.ico" `
+    -r:System.Windows.Forms.dll -r:System.Drawing.dll -r:System.Management.dll `
+    $traySources
 if ($LASTEXITCODE -ne 0) { throw 'tray compile failed' }
 
 Write-Host '[2/5] staging payload'
 if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
 $payloadApp = Join-Path $stage 'app'
 New-Item -ItemType Directory -Path $payloadApp -Force | Out-Null
-Copy-Item $node (Join-Path $stage 'node.exe')
+Copy-Item $NodeExe (Join-Path $stage 'node.exe')
 Copy-Item "$app\cli.js" $payloadApp
 Copy-Item "$app\package.json" $payloadApp
 Copy-Item "$app\hidden.vbs" $payloadApp

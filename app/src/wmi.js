@@ -1,5 +1,5 @@
 import { runProcess, readJson, writeJson } from './util.js';
-import { STATE_FILE } from './paths.js';
+import { STATE_FILE, LAST_SWITCH_FILE } from './paths.js';
 
 const PS = 'powershell.exe';
 const PS_ARGS = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command'];
@@ -57,7 +57,9 @@ function cachePowerMode(mode) {
   }
 }
 
-export async function setPowerMode(mode) {
+// ctx describes who caused the change: { source: 'rule'|'manual'|'cli', rule, event }.
+// It is persisted so the sampler can attribute the recorded switch.
+export async function setPowerMode(mode, ctx = {}) {
   const name = String(mode || '').toLowerCase();
   const value = POWER_MODES[name];
   if (!value) {
@@ -76,5 +78,20 @@ export async function setPowerMode(mode) {
     return { ok: false, detail: firstLine.slice(0, 300) };
   }
   cachePowerMode(value);
+  writeLastSwitch(name, ctx);
   return { ok: true, detail: `${name}(${value})` };
+}
+
+function writeLastSwitch(modeName, ctx) {
+  try {
+    writeJson(LAST_SWITCH_FILE, {
+      at: new Date().toISOString(),
+      mode: modeName,
+      source: ctx?.rule ? 'rule' : (ctx?.source || 'cli'),
+      rule: ctx?.rule ?? null,
+      event: ctx?.event ?? null,
+    });
+  } catch {
+    /* attribution is best-effort */
+  }
 }

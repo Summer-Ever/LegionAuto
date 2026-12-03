@@ -1,10 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { TASKS_DIR, NODE_EXE, CLI_PATH, APP_DIR, TRAY_EXE, HIDDEN_VBS, IOT_EXE } from './paths.js';
+import { TASKS_DIR, NODE_EXE, CLI_PATH, APP_DIR, TRAY_EXE, HIDDEN_VBS, IOT_EXE, SAMPLER_PS, DATA_DIR } from './paths.js';
 import { runProcess } from './util.js';
 
 const WINDIR = process.env.WINDIR || 'C:\\Windows';
 const WSCRIPT = path.join(WINDIR, 'System32', 'wscript.exe');
+const POWERSHELL = path.join(WINDIR, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
 
 const BASE_TASKS = [
   {
@@ -52,6 +53,20 @@ const BASE_TASKS = [
       </EventTrigger>`,
   },
   {
+    name: 'LegionAuto_ModeLogger',
+    desc: '性能模式历史记录器（每 2 秒采样，模式变化时写 CSV）',
+    kind: 'ps',
+    unlimited: true,
+    restart: true,
+    psArgs: ['-DataDir', DATA_DIR, '-IntervalSeconds', '2'],
+    trigger: `
+      <LogonTrigger>
+        <Enabled>true</Enabled>
+        <UserId>__USER__</UserId>
+        <Delay>PT8S</Delay>
+      </LogonTrigger>`,
+  },
+  {
     name: 'LegionAuto_Tray',
     desc: '开机启动 LegionAuto 托盘控制面板',
     kind: 'exe',
@@ -89,6 +104,8 @@ const PANEL_TASK = {
   trigger: '',
 };
 
+export const LOGGER_TASK_NAME = 'LegionAuto_ModeLogger';
+
 export const TASKS = [
   ...BASE_TASKS,
   PANEL_TASK,
@@ -104,19 +121,33 @@ function esc(s) {
     .replace(/"/g, '&quot;');
 }
 
-function buildXml(task, userId) {
-  const triggerXml = task.trigger.replaceAll('__USER__', esc(userId));
-  const actionXml = task.kind === 'exe'
-    ? `<Exec>
+function actionFor(task) {
+  if (task.kind === 'exe') {
+    return `<Exec>
       <Command>${esc(task.exe)}</Command>${task.args ? `
       <Arguments>${esc(task.args)}</Arguments>` : ''}
       <WorkingDirectory>${esc(APP_DIR)}</WorkingDirectory>
-    </Exec>`
-    : `<Exec>
+    </Exec>`;
+  }
+  const tokens = task.kind === 'ps'
+    ? [WSCRIPT, HIDDEN_VBS, POWERSHELL, '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', SAMPLER_PS, ...task.psArgs]
+    : [WSCRIPT, NODE_EXE, CLI_PATH, ...task.args.split(' ')];
+  const args = tokens.map((t) => `"${t}"`).join(' ');
+  return `<Exec>
       <Command>${esc(WSCRIPT)}</Command>
-      <Arguments>${esc(`"${HIDDEN_VBS}" "${NODE_EXE}" "${CLI_PATH}" ${task.args}`)}</Arguments>
+      <Arguments>${esc(args)}</Arguments>
       <WorkingDirectory>${esc(APP_DIR)}</WorkingDirectory>
     </Exec>`;
+}
+
+function buildXml(task, userId) {
+  const triggerXml = task.trigger.replaceAll('__USER__', esc(userId));
+  const restartXml = task.restart
+    ? `
+    <RestartOnFailure>
+      <Interval>PT1M</Interval>
+      <Count>3</Count>
+    </RestartOnFailure>` : '';
   return `<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo>
@@ -148,11 +179,11 @@ function buildXml(task, userId) {
     <Hidden>false</Hidden>
     <RunOnlyIfIdle>false</RunOnlyIfIdle>
     <WakeToRun>false</WakeToRun>
-    <ExecutionTimeLimit>PT3M</ExecutionTimeLimit>
+    <ExecutionTimeLimit>${task.unlimited ? 'PT0S' : 'PT3M'}</ExecutionTimeLimit>${restartXml}
     <Priority>4</Priority>
   </Settings>
   <Actions Context="Author">
-    ${actionXml}
+    ${actionFor(task)}
   </Actions>
 </Task>
 `;
@@ -173,6 +204,7 @@ export async function registerTask(task, userId) {
 }
 
 export async function unregisterTask(name) {
+  await runProcess('schtasks.exe', ['/End', '/TN', name]);
   const r = await runProcess('schtasks.exe', ['/Delete', '/TN', name, '/F']);
   const exists = await taskExists(name);
   return { name, ok: !exists, detail: exists ? (r.err || r.out || '删除失败').trim().split(/\r?\n/)[0] : '已删除' };
@@ -185,6 +217,10 @@ export async function installAllTasks(userId) {
       results.push({ name: task.name, ok: false, detail: `缺少文件: ${task.exe}` });
       continue;
     }
+    if (task.kind === 'ps' && !fs.existsSync(SAMPLER_PS)) {
+      results.push({ name: task.name, ok: false, detail: `缺少文件: ${SAMPLER_PS}` });
+      continue;
+    }
     results.push(await registerTask(task, userId));
   }
   return results;
@@ -194,4 +230,12 @@ export async function uninstallAllTasks() {
   const results = [];
   for (const name of ALL_TASK_NAMES) results.push(await unregisterTask(name));
   return results;
+}
+
+export async function startLoggerTask() {
+  return runProcess('schtasks.exe', ['/Run', '/TN', LOGGER_TASK_NAME]);
+}
+
+export async function stopLoggerTask() {
+  return runProcess('schtasks.exe', ['/End', '/TN', LOGGER_TASK_NAME]);
 }

@@ -65,7 +65,7 @@ export async function handleTrigger(event, { dryRun = false } = {}) {
       log(`  规则「${rule.name}」(${rule.id.slice(0, 8)}): ${rule.actions.length} 个动作（跳过执行）`);
     } else {
       for (const action of rule.actions) {
-        const res = await executeAction(action);
+        const res = await executeAction(action, { event: ev, rule: rule.name, ruleId: rule.id });
         results.push({ action, ...res });
         log(`  规则「${rule.name}」动作 ${action.type}: ${res.ok ? '成功' : '失败'} ${res.detail ?? ''}`.trim());
       }

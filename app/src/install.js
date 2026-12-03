@@ -1,11 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { DATA_DIR, RULES_FILE, TASKS_DIR, LOG_DIR, APP_DIR, STATE_FILE, PAUSE_FILE, INSTALL_FILE, TRAY_EXE, CLI_PATH, NODE_EXE } from './paths.js';
+import { DATA_DIR, HISTORY_DIR, RULES_FILE, TASKS_DIR, LOG_DIR, APP_DIR, STATE_FILE, PAUSE_FILE, INSTALL_FILE, TRAY_EXE, CLI_PATH, NODE_EXE, SAMPLER_PS } from './paths.js';
 import { isAdmin, currentUser, readJson, writeJson, runProcess } from './util.js';
 import { loadRules, saveRules } from './rules.js';
-import { installAllTasks, uninstallAllTasks, TASKS, taskExists } from './scheduler.js';
+import { installAllTasks, uninstallAllTasks, startLoggerTask, TASKS, taskExists } from './scheduler.js';
 import { isAcOnline, getPowerMode } from './wmi.js';
 import { migrateLlt } from './migrate.js';
+import { samplerRunning, todaySummary } from './history.js';
 import { log } from './log.js';
 
 export async function install() {
@@ -17,9 +18,14 @@ export async function install() {
     return { ok: false, detail: `缺少无窗口启动器: ${path.join(APP_DIR, 'hidden.vbs')}` };
   }
 
+  if (!fs.existsSync(SAMPLER_PS)) {
+    return { ok: false, detail: `缺少性能模式采样器: ${SAMPLER_PS}` };
+  }
+
   fs.mkdirSync(DATA_DIR, { recursive: true });
   fs.mkdirSync(TASKS_DIR, { recursive: true });
   fs.mkdirSync(LOG_DIR, { recursive: true });
+  fs.mkdirSync(HISTORY_DIR, { recursive: true });
 
   const out = { ok: true, steps: [] };
 
@@ -63,6 +69,12 @@ export async function install() {
     out.detail = `有 ${failed.length} 个计划任务注册失败`;
   }
 
+  const logger = results.find((r) => r.name === 'LegionAuto_ModeLogger');
+  if (logger?.ok) {
+    const started = await startLoggerTask();
+    out.steps.push(started.code === 0 ? '性能模式记录器已启动' : '性能模式记录器将随下次登录启动');
+  }
+
   log(`install: 用户=${user} 任务成功=${results.filter((r) => r.ok).length}/${results.length}`);
   return out;
 }
@@ -87,6 +99,7 @@ export async function status() {
   const state = readJson(STATE_FILE, {});
   const tasks = [];
   for (const t of TASKS) tasks.push({ name: t.name, exists: await taskExists(t.name) });
+  const summary = todaySummary();
   return {
     admin,
     rules: doc.rules.length,
@@ -94,6 +107,7 @@ export async function status() {
     acOnline: state.acOnline,
     paused: fs.existsSync(PAUSE_FILE),
     powerMode: await getPowerMode(),
+    history: { sampler: await samplerRunning(), todaySwitches: summary.switches, todayRecords: summary.records },
     tasks,
   };
 }

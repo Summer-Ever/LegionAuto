@@ -1,7 +1,7 @@
 import { runProcess, splitArgs } from './util.js';
 import { setPowerMode } from './wmi.js';
 
-export async function executeAction(action) {
+export async function executeAction(action, ctx = {}) {
   switch (action?.type) {
     case 'run': {
       if (!action.command) return { ok: false, detail: 'run 动作缺少 command' };
@@ -16,7 +16,7 @@ export async function executeAction(action) {
       };
     }
     case 'power-mode':
-      return setPowerMode(action.mode);
+      return setPowerMode(action.mode, ctx);
     case 'deactivate-gpu':
       return { ok: false, unsupported: true, detail: '需要 LLT/NVAPI 才能安全休眠独显，本程序未实现' };
     default:

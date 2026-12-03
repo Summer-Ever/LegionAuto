@@ -2,8 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
-using System.IO;
-using System.Text;
 using System.Threading;
 using System.Windows.Forms;
 
@@ -14,25 +12,41 @@ namespace LegionAuto
         [STAThread]
         private static void Main(string[] args)
         {
-            if (args.Length > 0 && args[0] == "/panel")
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            Theme.Init();
+
+            if (args.Length > 0 && args[0] == "/probe")
             {
-                if (!IsElevated())
+                Application.Run(new ProbeForm());
+                return;
+            }
+
+            bool panel = args.Length > 0 && args[0] == "/panel";
+            bool dev = false;
+            int tab = 0;
+            foreach (string arg in args)
+            {
+                if (arg == "/dev") dev = true;
+                else if (arg.StartsWith("/tab:", StringComparison.OrdinalIgnoreCase)) int.TryParse(arg.Substring(5), out tab);
+            }
+
+            if (panel)
+            {
+                if (!dev && !IsElevated())
                 {
                     LaunchPanelTask();
                     return;
                 }
-                Application.EnableVisualStyles();
-                Application.SetCompatibleTextRenderingDefault(false);
-                Application.Run(new PanelForm());
+                Application.Run(new PanelForm(tab));
                 return;
             }
+
             bool created;
             using (var mutex = new Mutex(true, "LegionAutoTray_SingleInstance", out created))
             {
                 if (!created) return;
-                Application.EnableVisualStyles();
-                Application.SetCompatibleTextRenderingDefault(false);
-                Application.Run(new TrayContext());
+                Application.Run(new TrayContext(dev));
             }
         }
 
@@ -70,158 +84,22 @@ namespace LegionAuto
         }
     }
 
-    internal sealed class RunResult
-    {
-        public bool Ok;
-        public string Output;
-    }
-
-    internal static class AppInfo
-    {
-        public static readonly string DataDir;
-        public static readonly string LogFile;
-        public static readonly string RulesFile;
-        public static readonly string PauseFile;
-        public static readonly string NodeExe;
-        public static readonly string CliPath;
-        public static readonly string AppDir;
-        public static readonly string IotExe = @"C:\Program Files (x86)\iot_driver\iot_driver.exe";
-
-        static AppInfo()
-        {
-            DataDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LegionAuto");
-            LogFile = Path.Combine(DataDir, "logs", "legion-auto.log");
-            RulesFile = Path.Combine(DataDir, "rules.json");
-            PauseFile = Path.Combine(DataDir, "paused");
-            string exeDir = Path.GetDirectoryName(Application.ExecutablePath);
-            AppDir = Path.GetDirectoryName(exeDir);
-            CliPath = Path.Combine(AppDir, "cli.js");
-            string node = ReadJsonString(Path.Combine(DataDir, "install.json"), "nodeExe");
-            NodeExe = string.IsNullOrEmpty(node) ? "node.exe" : node;
-        }
-
-        public static RunResult RunNode(string args)
-        {
-            var psi = new ProcessStartInfo(NodeExe, "\"" + CliPath + "\" " + args);
-            psi.UseShellExecute = false;
-            psi.CreateNoWindow = true;
-            psi.WorkingDirectory = AppDir;
-            psi.RedirectStandardOutput = true;
-            psi.RedirectStandardError = true;
-            psi.StandardOutputEncoding = Encoding.UTF8;
-            psi.StandardErrorEncoding = Encoding.UTF8;
-            try
-            {
-                using (Process p = Process.Start(psi))
-                {
-                    string stdout = p.StandardOutput.ReadToEnd();
-                    string stderr = p.StandardError.ReadToEnd();
-                    p.WaitForExit(60000);
-                    bool ok = p.HasExited && p.ExitCode == 0;
-                    string output = (stdout + "\n" + stderr).Trim();
-                    return new RunResult { Ok = ok, Output = output };
-                }
-            }
-            catch (Exception e)
-            {
-                return new RunResult { Ok = false, Output = e.Message };
-            }
-        }
-
-        public static string ReadJsonString(string file, string key)
-        {
-            try
-            {
-                if (!File.Exists(file)) return null;
-                string text = File.ReadAllText(file);
-                int keyIndex = text.IndexOf("\"" + key + "\"", StringComparison.Ordinal);
-                if (keyIndex < 0) return null;
-                int colon = text.IndexOf(':', keyIndex);
-                if (colon < 0) return null;
-                int quote = text.IndexOf('"', colon + 1);
-                if (quote < 0) return null;
-                var sb = new StringBuilder();
-                for (int i = quote + 1; i < text.Length; i++)
-                {
-                    char c = text[i];
-                    if (c == '\\' && i + 1 < text.Length)
-                    {
-                        sb.Append(text[++i]);
-                        continue;
-                    }
-                    if (c == '"') break;
-                    sb.Append(c);
-                }
-                return sb.ToString();
-            }
-            catch
-            {
-                return null;
-            }
-        }
-
-        public static bool IsPaused
-        {
-            get
-            {
-                try { return File.Exists(PauseFile); }
-                catch { return false; }
-            }
-        }
-
-        public static void SetPaused(bool paused)
-        {
-            if (paused)
-            {
-                Directory.CreateDirectory(DataDir);
-                File.WriteAllText(PauseFile, DateTime.Now.ToString("o"));
-            }
-            else
-            {
-                if (File.Exists(PauseFile)) File.Delete(PauseFile);
-            }
-        }
-
-        public static void EnsureIotDriver()
-        {
-            try
-            {
-                if (!File.Exists(IotExe)) return;
-                if (Process.GetProcessesByName("iot_driver").Length > 0) return;
-                if ((DateTime.Now - _lastIotAttempt).TotalSeconds < 60) return;
-                _lastIotAttempt = DateTime.Now;
-                var psi = new ProcessStartInfo(IotExe);
-                psi.UseShellExecute = false;
-                psi.WorkingDirectory = Path.GetDirectoryName(IotExe);
-                Process.Start(psi);
-            }
-            catch
-            {
-            }
-        }
-
-        private static DateTime _lastIotAttempt = DateTime.MinValue;
-
-        public static string Trim(string s, int max)
-        {
-            if (s == null) return "";
-            s = s.Replace("\r", " ").Replace("\n", " ").Trim();
-            return s.Length <= max ? s : s.Substring(0, max - 1) + "…";
-        }
-    }
-
     internal sealed class TrayContext : ApplicationContext
     {
         private readonly Form _marshal;
         private readonly NotifyIcon _tray;
         private readonly ToolStripMenuItem _statusItem;
         private readonly ToolStripMenuItem _pauseItem;
+        private readonly ToolStripMenuItem _samplerItem;
         private readonly System.Windows.Forms.Timer _timer;
+        private readonly bool _dev;
         private int _refreshing;
         private PanelForm _panel;
+        private ProbeForm _probe;
 
-        public TrayContext()
+        public TrayContext(bool dev)
         {
+            _dev = dev;
             _marshal = new Form();
             _marshal.ShowInTaskbar = false;
             IntPtr unused = _marshal.Handle;
@@ -232,7 +110,8 @@ namespace LegionAuto
             menu.Items.Add(_statusItem);
             menu.Items.Add(new ToolStripSeparator());
 
-            menu.Items.Add(new ToolStripMenuItem("打开控制面板", null, delegate { OpenPanel(); }));
+            menu.Items.Add(new ToolStripMenuItem("打开控制面板", null, delegate { OpenPanel(0); }));
+
             var triggerMenu = new ToolStripMenuItem("立即触发");
             AddTrigger(triggerMenu, "锁屏时", "session-lock");
             AddTrigger(triggerMenu, "解锁时", "session-unlock");
@@ -243,15 +122,21 @@ namespace LegionAuto
             _pauseItem = new ToolStripMenuItem("暂停自动化");
             _pauseItem.Click += delegate { TogglePause(); };
             menu.Items.Add(_pauseItem);
-
-            menu.Items.Add(new ToolStripMenuItem("刷新状态", null, delegate { RefreshAsync(); }));
             menu.Items.Add(new ToolStripSeparator());
+
+            menu.Items.Add(new ToolStripMenuItem("校准性能模式…", null, delegate { OpenProbe(); }));
+            _samplerItem = new ToolStripMenuItem("启动模式记录器");
+            _samplerItem.Click += delegate { ToggleSampler(); };
+            menu.Items.Add(_samplerItem);
+            menu.Items.Add(new ToolStripSeparator());
+
             menu.Items.Add(new ToolStripMenuItem("打开日志", null, delegate { OpenPath(AppInfo.LogFile); }));
             menu.Items.Add(new ToolStripMenuItem("编辑规则 (rules.json)", null, delegate { OpenPath(AppInfo.RulesFile); }));
-            menu.Items.Add(new ToolStripMenuItem("打开程序目录", null, delegate { OpenPath(AppInfo.AppDir); }));
+            menu.Items.Add(new ToolStripMenuItem("打开历史目录", null, delegate { OpenFolder(AppInfo.HistoryDir); }));
+            menu.Items.Add(new ToolStripMenuItem("打开程序目录", null, delegate { OpenFolder(AppInfo.AppDir); }));
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(new ToolStripMenuItem("退出", null, delegate { ExitApp(); }));
-            menu.Opening += delegate { UpdatePauseText(); };
+            menu.Opening += delegate { UpdateMenuText(); };
 
             _tray = new NotifyIcon();
             try { _tray.Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); }
@@ -260,10 +145,10 @@ namespace LegionAuto
             _tray.Text = "LegionAuto 自动化";
             _tray.Visible = true;
             _tray.ContextMenuStrip = menu;
-            _tray.DoubleClick += delegate { OpenPanel(); };
+            _tray.DoubleClick += delegate { OpenPanel(0); };
 
             _timer = new System.Windows.Forms.Timer();
-            _timer.Interval = 15000;
+            _timer.Interval = 20000;
             _timer.Tick += delegate { RefreshAsync(); };
             _timer.Start();
 
@@ -271,18 +156,19 @@ namespace LegionAuto
             RefreshAsync();
         }
 
-        private void OpenPanel()
+        private void OpenPanel(int tab)
         {
             try
             {
                 if (_panel == null || _panel.IsDisposed)
                 {
-                    _panel = new PanelForm();
+                    _panel = new PanelForm(tab);
                     _panel.Show();
                 }
                 else
                 {
                     if (_panel.WindowState == FormWindowState.Minimized) _panel.WindowState = FormWindowState.Normal;
+                    _panel.SelectTab(tab);
                     _panel.Activate();
                 }
             }
@@ -292,26 +178,72 @@ namespace LegionAuto
             }
         }
 
+        private void OpenProbe()
+        {
+            try
+            {
+                if (_probe == null || _probe.IsDisposed) _probe = new ProbeForm();
+                _probe.Show();
+                _probe.Activate();
+            }
+            catch (Exception e)
+            {
+                ShowBalloon("打开校准失败：" + e.Message, ToolTipIcon.Error);
+            }
+        }
+
         private void AddTrigger(ToolStripMenuItem parent, string label, string ev)
         {
-            var item = new ToolStripMenuItem(label, null, delegate { RunTrigger(ev, label); });
-            parent.DropDownItems.Add(item);
+            parent.DropDownItems.Add(new ToolStripMenuItem(label, null, delegate { RunTrigger(ev, label); }));
         }
 
         private void RunTrigger(string ev, string label)
         {
             ThreadPool.QueueUserWorkItem(delegate
             {
-                RunResult r = AppInfo.RunNode("trigger " + ev);
-                if (r.Ok)
+                RunResult result = AppInfo.RunNode("trigger " + ev);
+                if (result.Ok)
                 {
                     ShowBalloon("已执行：" + label, ToolTipIcon.Info);
                     RefreshAsync();
                 }
                 else
                 {
-                    ShowBalloon("执行失败：" + AppInfo.Trim(r.Output, 160), ToolTipIcon.Error);
+                    ShowBalloon("执行失败：" + AppInfo.Trim(result.Output, 160), ToolTipIcon.Error);
                 }
+            });
+        }
+
+        private void ToggleSampler()
+        {
+            bool running = History.SamplerRunning();
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                string message;
+                try
+                {
+                    var psi = new ProcessStartInfo("schtasks.exe",
+                        (running ? "/End" : "/Run") + " /TN LegionAuto_ModeLogger");
+                    psi.UseShellExecute = false;
+                    psi.CreateNoWindow = true;
+                    psi.RedirectStandardOutput = true;
+                    psi.RedirectStandardError = true;
+                    using (Process p = Process.Start(psi))
+                    {
+                        string output = (p.StandardOutput.ReadToEnd() + p.StandardError.ReadToEnd()).Trim();
+                        p.WaitForExit(8000);
+                        message = p.HasExited && p.ExitCode == 0
+                            ? (running ? "已请求停止记录器" : "已请求启动记录器")
+                            : "操作失败：" + AppInfo.Trim(output, 140);
+                    }
+                }
+                catch (Exception e)
+                {
+                    message = "操作失败：" + e.Message;
+                }
+                ShowBalloon(message, running ? ToolTipIcon.Warning : ToolTipIcon.Info);
+                Thread.Sleep(700);
+                RefreshAsync();
             });
         }
 
@@ -323,14 +255,16 @@ namespace LegionAuto
                 try
                 {
                     AppInfo.EnsureIotDriver();
-                    RunResult r = AppInfo.RunNode("status --brief");
-                    string text = r.Ok ? ParseStatus(r.Output) : "状态读取失败（node 或 cli.js 不可用）";
+                    string text = BuildStatus();
+                    bool sampler = History.SamplerRunning();
                     try
                     {
                         _marshal.BeginInvoke(new Action(delegate
                         {
                             _statusItem.Text = text;
                             _tray.Text = AppInfo.Trim("LegionAuto | " + text, 63);
+                            _samplerItem.Text = sampler ? "停止模式记录器" : "启动模式记录器";
+                            UpdateMenuText();
                         }));
                     }
                     catch
@@ -344,41 +278,42 @@ namespace LegionAuto
             });
         }
 
-        private static string ParseStatus(string output)
+        private static string BuildStatus()
         {
-            var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            string[] lines = output.Split('\n');
-            foreach (string raw in lines)
+            try
             {
-                string line = raw.Trim();
-                int eq = line.IndexOf('=');
-                if (eq <= 0) continue;
-                map[line.Substring(0, eq)] = line.Substring(eq + 1).Trim();
+                LiveMode live = Gz.Read();
+                List<RuleInfo> rules = Rules.Load();
+                int enabled = 0;
+                foreach (RuleInfo rule in rules) if (rule.Enabled) enabled++;
+                string mode = live.Available ? History.ModeName(live.Primary) : "未知";
+                bool? ac = Gz.AcOnline();
+                string acText = ac.HasValue ? (ac.Value ? " | AC" : " | 电池") : "";
+                return "模式: " + mode + " | 规则 " + enabled + "/" + rules.Count + " | " +
+                       (AppInfo.IsPaused ? "已暂停" : "运行中") + acText;
             }
-            string rules, enabled, paused, power, ac;
-            map.TryGetValue("rules", out rules);
-            map.TryGetValue("enabled", out enabled);
-            map.TryGetValue("paused", out paused);
-            map.TryGetValue("power", out power);
-            map.TryGetValue("ac", out ac);
-            if (rules == null) return "状态读取失败";
+            catch
+            {
+                return "状态读取失败";
+            }
+        }
 
-            string mode = PanelForm.ModeText(power);
-            string acText = ac == "AC" ? "AC" : ac == "BAT" ? "电池" : "";
-            string pauseText = paused == "1" ? "已暂停" : "运行中";
-            return string.Format("模式: {0} | 规则: {1}/{2} | {3}{4}",
-                mode, enabled, rules, pauseText, acText.Length > 0 ? " | " + acText : "");
+        private void UpdateMenuText()
+        {
+            try { _pauseItem.Text = AppInfo.IsPaused ? "恢复自动化" : "暂停自动化"; }
+            catch { }
         }
 
         private void TogglePause()
         {
             try
             {
-                bool p = !AppInfo.IsPaused;
-                AppInfo.SetPaused(p);
-                ShowBalloon(p ? "已暂停自动化；计划任务仍运行但规则会被跳过" : "已恢复自动化",
-                    p ? ToolTipIcon.Warning : ToolTipIcon.Info);
-                UpdatePauseText();
+                bool paused = !AppInfo.IsPaused;
+                AppInfo.SetPaused(paused);
+                ShowBalloon(paused ? "已暂停自动化；计划任务仍运行但规则会被跳过" : "已恢复自动化",
+                    paused ? ToolTipIcon.Warning : ToolTipIcon.Info);
+                UpdateMenuText();
+                RefreshAsync();
             }
             catch (Exception e)
             {
@@ -386,19 +321,26 @@ namespace LegionAuto
             }
         }
 
-        private void UpdatePauseText()
-        {
-            try { _pauseItem.Text = AppInfo.IsPaused ? "恢复自动化" : "暂停自动化"; }
-            catch { }
-        }
-
         private void OpenPath(string target)
         {
             try
             {
-                if (File.Exists(target)) Process.Start("notepad.exe", "\"" + target + "\"");
-                else if (Directory.Exists(target)) Process.Start("explorer.exe", "\"" + target + "\"");
+                if (System.IO.File.Exists(target)) Process.Start("notepad.exe", "\"" + target + "\"");
+                else if (System.IO.Directory.Exists(target)) Process.Start("explorer.exe", "\"" + target + "\"");
                 else MessageBox.Show("尚不存在：\n" + target, "LegionAuto", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            catch (Exception e)
+            {
+                MessageBox.Show(e.Message, "LegionAuto", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        private static void OpenFolder(string dir)
+        {
+            try
+            {
+                System.IO.Directory.CreateDirectory(dir);
+                Process.Start("explorer.exe", "\"" + dir + "\"");
             }
             catch (Exception e)
             {
@@ -411,6 +353,8 @@ namespace LegionAuto
             try
             {
                 _timer.Stop();
+                if (_panel != null && !_panel.IsDisposed) _panel.Close();
+                if (_probe != null && !_probe.IsDisposed) _probe.Close();
                 _tray.Visible = false;
                 _tray.Dispose();
             }
