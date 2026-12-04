@@ -28,6 +28,7 @@ namespace LegionAuto
         private readonly System.Windows.Forms.Timer _liveTimer;
         private readonly System.Windows.Forms.Timer _fileTimer;
         private readonly System.Windows.Forms.Timer _logTimer;
+        private readonly System.Windows.Forms.Timer _requestTimer;
 
         private int _liveBusy;
         private int _fileBusy;
@@ -37,6 +38,7 @@ namespace LegionAuto
         private bool _paused;
         private bool _samplerOn;
         private bool _started;
+        private long _requestSeen;
         private int _logLines = 400;
         private long _logLength = -1;
         private long _logWriteTicks = -1;
@@ -117,9 +119,14 @@ namespace LegionAuto
             _logTimer.Interval = 2000;
             _logTimer.Tick += delegate { if (_tab == 2) RefreshLog(); };
 
+            _requestTimer = new System.Windows.Forms.Timer();
+            _requestTimer.Interval = 1500;
+            _requestTimer.Tick += delegate { CheckPanelRequest(); };
+
             _logLines = AppSettings.Load().LogLines;
             _tab = Math.Max(0, Math.Min(3, initialTab));
             SwitchTab(_tab);
+            _requestSeen = PanelRequest.LastTicks();
 
             Shown += delegate
             {
@@ -127,17 +134,42 @@ namespace LegionAuto
                 _started = true;
                 RefreshAll();
                 SetTimers(true);
+                _requestTimer.Start();
+                // 由计划任务拉起时前台权限受限，主动置顶一次，避免看起来"没反应"。
+                Activate();
+                TopMost = true;
+                TopMost = false;
+                Focus();
             };
             FormClosing += delegate
             {
                 _started = false;
                 SetTimers(false);
+                _requestTimer.Stop();
             };
         }
 
         public void SelectTab(int index)
         {
             SwitchTab(index);
+        }
+
+        // 提权实例常驻时，非提权入口只能靠请求文件唤起它（UIPI 禁止跨权限激活窗口）。
+        private void CheckPanelRequest()
+        {
+            // 只有提权实例才响应唤起请求，避免非提权/调试实例抢走请求。
+            if (!AppInfo.IsElevated) return;
+            long ticks = PanelRequest.LastTicks();
+            if (ticks == 0 || ticks <= _requestSeen) return;
+            _requestSeen = ticks;
+            int tab;
+            if (PanelRequest.TryRead(out tab)) SwitchTab(tab);
+            if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+            Show();
+            Activate();
+            TopMost = true;
+            TopMost = false;
+            Focus();
         }
 
         protected override void OnResize(EventArgs e)
@@ -162,6 +194,8 @@ namespace LegionAuto
                 _fileTimer.Stop();
                 _logTimer.Stop();
             }
+            // 最小化时也要能响应“再次打开面板”的请求，这个计时器不随最小化停。
+            if (_started) _requestTimer.Start();
         }
 
         private void LayoutChildren()
@@ -276,8 +310,10 @@ namespace LegionAuto
                     List<HistRecord> recent = History.Recent(80);
                     var rows = new List<HistRow>(recent.Count);
                     DateTime today = DateTime.Today;
-                    foreach (HistRecord record in recent)
+                    // 最新的记录放最上面，打开面板第一眼就能看到刚发生的切换。
+                    for (int i = recent.Count - 1; i >= 0; i--)
                     {
+                        HistRecord record = recent[i];
                         rows.Add(new HistRow
                         {
                             Time = record.Time.Date == today
@@ -458,7 +494,16 @@ namespace LegionAuto
                 {
                     TaskState task = TaskSvc.Query(TaskSvc.PanelTask);
                     if (!task.Exists) error = "计划任务 LegionAuto_Panel 未注册，请以管理员身份重新安装。";
-                    else TaskSvc.Run(TaskSvc.PanelTask);
+                    else
+                    {
+                        // 已有提权面板时任务会拒绝新实例；请求文件让那个面板自己前置。
+                        PanelRequest.Write(_tab);
+                        try { TaskSvc.Run(TaskSvc.PanelTask); }
+                        catch (Exception runError)
+                        {
+                            if (!IsAlreadyRunning(runError)) throw;
+                        }
+                    }
                 }
                 catch (Exception e)
                 {
@@ -477,6 +522,13 @@ namespace LegionAuto
                     }
                 });
             });
+        }
+
+        private static bool IsAlreadyRunning(Exception e)
+        {
+            var com = e as System.Runtime.InteropServices.COMException;
+            // 0x800710E0 = ERROR_TASK_NOT_RUNNING / 任务实例已被 IgnoreNew 拒绝
+            return com != null && com.HResult == unchecked((int)0x800710E0);
         }
 
         private void RefreshLog()

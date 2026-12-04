@@ -53,35 +53,116 @@ namespace LegionAuto
             {
                 if (!dev && !AppInfo.IsElevated)
                 {
-                    LaunchPanelTask();
+                    OpenElevatedPanel(tab);
                     return;
                 }
-                Application.Run(new PanelForm(tab));
+                // 面板必须由托盘进程承载：关掉窗口后托盘图标仍在。
+                // 已有托盘实例时只写请求文件，由它自己把面板调出来。
+                bool createdTray;
+                using (var trayMutex = new Mutex(true, AppInfo.IsElevated ? AdminTrayMutex : TrayMutex, out createdTray))
+                {
+                    if (!createdTray)
+                    {
+                        PanelRequest.Write(tab);
+                        return;
+                    }
+                    Application.Run(new TrayContext(dev, tab));
+                }
                 return;
             }
 
+            if (!dev && !AppInfo.IsElevated)
+            {
+                // 手动双击 exe 得到的是非提权进程，读不到联想 WMI；交给提权实例。
+                if (ElevatedTrayRunning()) return;
+                if (RelaunchElevated(null)) return;
+            }
+
             bool created;
-            using (var mutex = new Mutex(true, "LegionAutoTray_SingleInstance", out created))
+            using (var mutex = new Mutex(true, AppInfo.IsElevated ? AdminTrayMutex : TrayMutex, out created))
             {
                 if (!created) return;
                 Application.Run(new TrayContext(dev));
             }
         }
 
-        private static void LaunchPanelTask()
+        private const string TrayMutex = "LegionAutoTray_SingleInstance";
+        private const string AdminTrayMutex = "LegionAutoTray_SingleInstance_Admin";
+
+        private static bool ElevatedTrayRunning()
         {
             try
             {
-                var psi = new ProcessStartInfo("schtasks.exe", "/Run /TN LegionAuto_Panel");
+                using (Mutex.OpenExisting(AdminTrayMutex)) return true;
+            }
+            catch (WaitHandleCannotBeOpenedException)
+            {
+                return false;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static void OpenElevatedPanel(int tab)
+        {
+            // 提权实例才能读联想 WMI。请求文件让已在运行的提权托盘自己前置面板。
+            PanelRequest.Write(tab);
+            if (ElevatedTrayRunning()) return;
+            if (TryRunTask(TaskSvc.PanelTask) && WaitTray(4000)) return;
+            RelaunchElevated("/panel /tab:" + tab);
+        }
+
+        private static bool TryRunTask(string name)
+        {
+            try
+            {
+                var psi = new ProcessStartInfo("schtasks.exe", "/Run /TN " + name);
                 psi.UseShellExecute = false;
                 psi.CreateNoWindow = true;
                 psi.WindowStyle = ProcessWindowStyle.Hidden;
                 psi.RedirectStandardOutput = true;
                 psi.RedirectStandardError = true;
-                using (Process p = Process.Start(psi)) { p.WaitForExit(8000); }
+                using (Process p = Process.Start(psi))
+                {
+                    p.StandardOutput.ReadToEnd();
+                    p.StandardError.ReadToEnd();
+                    p.WaitForExit(8000);
+                    return p.HasExited && p.ExitCode == 0;
+                }
             }
             catch
             {
+                return false;
+            }
+        }
+
+        private static bool WaitTray(int timeoutMs)
+        {
+            for (int waited = 0; waited < timeoutMs; waited += 200)
+            {
+                if (ElevatedTrayRunning()) return true;
+                Thread.Sleep(200);
+            }
+            return false;
+        }
+
+        private static bool RelaunchElevated(string arguments)
+        {
+            try
+            {
+                var psi = new ProcessStartInfo(Application.ExecutablePath, arguments ?? "");
+                psi.UseShellExecute = true;
+                psi.Verb = "runas";
+                psi.WorkingDirectory = AppInfo.AppDir;
+                Process.Start(psi);
+                return true;
+            }
+            catch
+            {
+                // 用户拒绝 UAC 时以只读模式继续，界面会提示需要管理员权限。
+                return false;
             }
         }
     }
@@ -94,12 +175,18 @@ namespace LegionAuto
         private readonly ToolStripMenuItem _pauseItem;
         private readonly ToolStripMenuItem _samplerItem;
         private readonly System.Windows.Forms.Timer _timer;
+        private readonly System.Windows.Forms.Timer _requestTimer;
         private readonly bool _dev;
         private int _refreshing;
+        private long _requestSeen;
         private PanelForm _panel;
         private ProbeForm _probe;
 
-        public TrayContext(bool dev)
+        public TrayContext(bool dev) : this(dev, -1)
+        {
+        }
+
+        public TrayContext(bool dev, int initialTab)
         {
             _dev = dev;
             _marshal = new Form();
@@ -156,8 +243,26 @@ namespace LegionAuto
             _timer.Tick += delegate { RefreshAsync(); };
             _timer.Start();
 
+            _requestSeen = PanelRequest.LastTicks();
+            _requestTimer = new System.Windows.Forms.Timer();
+            _requestTimer.Interval = 1500;
+            _requestTimer.Tick += delegate { CheckPanelRequest(); };
+            _requestTimer.Start();
+
             ShowBalloon("托盘已启动；双击打开控制面板", ToolTipIcon.Info);
             RefreshAsync();
+            if (initialTab >= 0) OpenPanel(initialTab);
+        }
+
+        // 快捷方式以普通权限运行时，只写请求文件；由这个提权托盘把面板拉起来。
+        private void CheckPanelRequest()
+        {
+            if (!AppInfo.IsElevated) return;
+            long ticks = PanelRequest.LastTicks();
+            if (ticks == 0 || ticks <= _requestSeen) return;
+            _requestSeen = ticks;
+            int tab;
+            if (PanelRequest.TryRead(out tab)) OpenPanel(tab);
         }
 
         private void OpenPanel(int tab)

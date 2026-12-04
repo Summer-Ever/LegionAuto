@@ -71,6 +71,7 @@ const BASE_TASKS = [
     desc: '开机启动 LegionAuto 托盘控制面板',
     kind: 'exe',
     exe: TRAY_EXE,
+    unlimited: true,
     restart: true,
     trigger: `
       <LogonTrigger>
@@ -86,6 +87,7 @@ const IOT_TASK = {
   desc: '登录时启动键盘灯驱动 iot_driver',
   kind: 'exe',
   exe: IOT_EXE,
+  unlimited: true,
   trigger: `
       <LogonTrigger>
         <Enabled>true</Enabled>
@@ -101,6 +103,7 @@ const PANEL_TASK = {
   kind: 'exe',
   exe: TRAY_EXE,
   args: '/panel',
+  unlimited: true,
   onDemand: true,
   trigger: '',
 };
@@ -131,8 +134,8 @@ function actionFor(task) {
     </Exec>`;
   }
   const tokens = task.kind === 'ps'
-    ? [WSCRIPT, HIDDEN_VBS, POWERSHELL, '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', SAMPLER_PS, ...task.psArgs]
-    : [WSCRIPT, NODE_EXE, CLI_PATH, ...task.args.split(' ')];
+    ? [HIDDEN_VBS, POWERSHELL, '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', SAMPLER_PS, ...task.psArgs]
+    : [HIDDEN_VBS, NODE_EXE, CLI_PATH, ...task.args.split(' ')];
   const args = tokens.map((t) => `"${t}"`).join(' ');
   return `<Exec>
       <Command>${esc(WSCRIPT)}</Command>

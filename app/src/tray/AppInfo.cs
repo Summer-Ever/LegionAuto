@@ -26,6 +26,7 @@ namespace LegionAuto
         public static readonly string LastSwitchFile;
         public static readonly string ThemeFile;
         public static readonly string SettingsFile;
+        public static readonly string PanelRequestFile;
         public static readonly string NodeExe;
         public static readonly string CliPath;
         public static readonly string AppDir;
@@ -33,7 +34,7 @@ namespace LegionAuto
         public static readonly string IotExe = @"C:\Program Files (x86)\iot_driver\iot_driver.exe";
 
         public const string SamplerMutex = @"Local\LegionAuto_ModeSampler";
-        public const string Version = "1.2.0";
+        public const string Version = "1.2.1";
 
         public static bool IsElevated
         {
@@ -70,6 +71,7 @@ namespace LegionAuto
             LastSwitchFile = Path.Combine(DataDir, "last-switch.json");
             ThemeFile = Path.Combine(DataDir, "theme.json");
             SettingsFile = Path.Combine(DataDir, "settings.json");
+            PanelRequestFile = Path.Combine(DataDir, "panel-request");
 
             string exeDir = Path.GetDirectoryName(Application.ExecutablePath);
             string appOverride = Environment.GetEnvironmentVariable("LEGIONAUTO_APP_DIR");

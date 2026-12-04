@@ -36,10 +36,14 @@ namespace LegionAuto
                         if (_instance == null) return null;
                         using (ManagementBaseObject result = _instance.InvokeMethod(method, null, null))
                         {
+                            // Get* 系列是 Boolean 方法，模式值放在 out 参数 Data 里；
+                            // 个别机型把返回值放在 ReturnValue 上，两者都兼容。
                             if (result == null) return null;
                             object data = result["Data"];
-                            if (data == null) return null;
-                            return Convert.ToInt32(data);
+                            if (data != null) return Convert.ToInt32(data);
+                            object rv = result["ReturnValue"];
+                            if (rv != null) return Convert.ToInt32(rv);
+                            return null;
                         }
                     }
                     catch
@@ -79,11 +83,25 @@ namespace LegionAuto
                             inParams["Data"] = (uint)value;
                             using (ManagementBaseObject outParams = _instance.InvokeMethod("SetSmartFanMode", inParams, null))
                             {
-                                if (outParams == null) return false;
-                                object rv = outParams["ReturnValue"];
-                                return rv != null && Convert.ToInt32(rv) == 0;
+                                // 这个方法是 void（部分机型是 Boolean）：成功时结果对象为 null、
+                                // 没有 ReturnValue。以前按 ReturnValue==0 判定，把成功当成了失败。
+                                // 有 ReturnValue 时：布尔 true 表示成功，整数 0 表示成功。
+                                if (outParams != null)
+                                {
+                                    object rv = outParams["ReturnValue"];
+                                    if (rv is bool)
+                                    {
+                                        if (!(bool)rv) return false;
+                                    }
+                                    else if (rv != null && Convert.ToInt32(rv) != 0)
+                                    {
+                                        return false;
+                                    }
+                                }
                             }
                         }
+                        int? now = Invoke("GetSmartFanMode");
+                        return now == null || now.Value == value;
                     }
                     catch
                     {
